@@ -365,7 +365,7 @@ static esp_err_t capture_handler(httpd_req_t *req)
         else
         {
             jpg_chunking_t jchunk = {req, 0};
-            res = frame2jpg_cb(fb, 80, jpg_encode_stream, &jchunk) ? ESP_OK : ESP_FAIL;
+            res = frame2jpg_cb(fb, 60, jpg_encode_stream, &jchunk) ? ESP_OK : ESP_FAIL;
             httpd_resp_send_chunk(req, NULL, 0);
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
             fb_len = jchunk.len;
@@ -546,7 +546,7 @@ static esp_err_t stream_handler(httpd_req_t *req)
 #endif
                 if (fb->format != PIXFORMAT_JPEG)
                 {
-                    bool jpeg_converted = frame2jpg(fb, 80, &_jpg_buf, &_jpg_buf_len);
+                    bool jpeg_converted = frame2jpg(fb, 60, &_jpg_buf, &_jpg_buf_len);
                     esp_camera_fb_return(fb);
                     fb = NULL;
                     if (!jpeg_converted)
@@ -1099,7 +1099,7 @@ static esp_err_t qr_handler(httpd_req_t *req)
 
             if (fb->format != PIXFORMAT_JPEG)
             {
-                bool jpeg_converted = frame2jpg(fb, 80, &_jpg_buf, &_jpg_buf_len);
+                bool jpeg_converted = frame2jpg(fb, 60, &_jpg_buf, &_jpg_buf_len);
                 esp_camera_fb_return(fb);
                 fb = NULL;
                 if (!jpeg_converted)
