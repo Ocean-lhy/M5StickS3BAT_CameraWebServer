@@ -31,6 +31,8 @@
 
 extern void startCameraServer(); // app_httpd.cpp
 
+static const char *kApSsid = "Cam0308 test";
+
 // #define USING_EXISTING_I2C
 
 #if defined(USING_EXISTING_I2C)
@@ -78,7 +80,7 @@ static camera_config_t camera_config =
 {
     .pin_pwdn     = 39,
     .pin_reset    = 41,
-    .pin_xclk     = 5,
+    .pin_xclk     = 46,//5 46
     .pin_sscb_sda = 48,
     .pin_sscb_scl = 47,
     .pin_d7 = 40,
@@ -129,26 +131,24 @@ void setup()
         ESP_LOGE("setup", "Failed to complement GC0308");
     }
 
-    // WiFi
-    WiFi.begin("ocean", "oceanocean"); // or use it.
+    WiFi.mode(WIFI_AP);
     WiFi.setSleep(false);
-
-    int retry = 32;
-    while(retry-- > 0 && WiFi.status() != WL_CONNECTED)
-    {
-        ESP_LOGI("setup", ".");
-        delay(200);
+    IPAddress ap_ip(192, 168, 4, 1);
+    IPAddress ap_gw(192, 168, 4, 1);
+    IPAddress ap_mask(255, 255, 255, 0);
+    if (!WiFi.softAPConfig(ap_ip, ap_gw, ap_mask)) {
+        ESP_LOGE("setup", "softAPConfig failed");
     }
-    if(WiFi.status() != WL_CONNECTED)
-    {
-        ESP_LOGE("setup", "Failed to connect WiFi");
+    if (!WiFi.softAP(kApSsid)) {
+        ESP_LOGE("setup", "softAP failed");
         delay(1000);
         abort();
     }
 
     // Server
     startCameraServer();
-    ESP_LOGI("setup", "Camera ready use: http://%s to connect", WiFi.localIP().toString().c_str());
+    ESP_LOGI("setup", "Camera AP \"%s\" — open http://%s/", kApSsid,
+             WiFi.softAPIP().toString().c_str());
 
 }
 
