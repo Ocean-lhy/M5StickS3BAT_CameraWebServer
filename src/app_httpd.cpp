@@ -12,14 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified for M5Stack CoreS3 (GC0308) by GOB
+// Modified for M5Stack CoreS3 by GOB
 // Original: https://github.com/espressif/arduino-esp32/blob/master/libraries/ESP32/examples/Camera/CameraWebServer/app_httpd.cpp
+#include <Arduino.h>
 #include <esp_http_server.h>
 #include <esp_timer.h>
 #include <esp_camera.h>
 #include <img_converters.h>
 #include <fb_gfx.h>
+
 #include "index_gc0308_html.hpp"
+#include "index_ov3660_html.hpp"
+#include "camera_api.h"
 
 #include <WString.h>
 #include <gob_qr_code_recognizer.hpp>
@@ -77,6 +81,25 @@ static const char *_STREAM_PART = "Content-Type: image/jpeg\r\nContent-Length: %
 
 httpd_handle_t stream_httpd = NULL;
 httpd_handle_t camera_httpd = NULL;
+
+static inline bool sensor_is_ov3660(sensor_t *s)
+{
+    return s && s->id.PID == OV3660_PID;
+}
+
+static esp_err_t httpd_send_chunk_all(httpd_req_t *req, const char *buf, size_t len)
+{
+    const size_t kChunk = 4096;
+    for (size_t off = 0; off < len; ) {
+        size_t n = (len - off > kChunk) ? kChunk : (len - off);
+        esp_err_t r = httpd_resp_send_chunk(req, buf + off, n);
+        if (r != ESP_OK) {
+            return r;
+        }
+        off += n;
+    }
+    return ESP_OK;
+}
 
 #if CONFIG_ESP_FACE_DETECT_ENABLED
 
@@ -325,6 +348,11 @@ static esp_err_t capture_handler(httpd_req_t *req)
     int64_t fr_start = esp_timer_get_time();
 #endif
 
+    if (g_camera_paused) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+
     fb = esp_camera_fb_get();
     if (!fb)
     {
@@ -516,6 +544,11 @@ static esp_err_t stream_handler(httpd_req_t *req)
 
     while (true)
     {
+        if (g_camera_paused) {
+            delay(50);
+            continue;
+        }
+
 #if CONFIG_ESP_FACE_DETECT_ENABLED
 # if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
         detected = false;
@@ -685,7 +718,7 @@ static esp_err_t stream_handler(httpd_req_t *req)
         }
         if (res == ESP_OK)
         {
-            res = httpd_resp_send_chunk(req, (const char *)_jpg_buf, _jpg_buf_len);
+            res = httpd_send_chunk_all(req, (const char *)_jpg_buf, _jpg_buf_len);
         }
         if (fb)
         {
@@ -780,72 +813,99 @@ static esp_err_t cmd_handler(httpd_req_t *req)
     sensor_t *s = esp_camera_sensor_get();
     int res = 0;
 
-    if (!strcmp(variable, "framesize")) {
-        //res = s->set_framesize(s, (framesize_t)val);
-        log_e("Denied change framesize");
+    if (sensor_is_ov3660(s)) {
+        if (!strcmp(variable, "framesize")) {
+            framesize_t fs = (framesize_t)val;
+            if (fs > FRAMESIZE_HD) {
+                fs = FRAMESIZE_HD;
+                log_w("Clamping framesize to HD (1280x720)");
+            }
+            res = camera_reconfigure(fs, -1) ? 0 : -1;
+        }
+        else if (!strcmp(variable, "quality")) {
+            if (g_camera_paused) {
+                res = -1;
+            } else {
+                res = s->set_quality(s, val);
+            }
+        }
+        else if (!strcmp(variable, "contrast"))
+            res = s->set_contrast(s, val);
+        else if (!strcmp(variable, "brightness"))
+            res = s->set_brightness(s, val);
+        else if (!strcmp(variable, "saturation"))
+            res = s->set_saturation(s, val);
+        else if (!strcmp(variable, "gainceiling"))
+            res = s->set_gainceiling(s, (gainceiling_t)val);
+        else if (!strcmp(variable, "colorbar"))
+            res = s->set_colorbar(s, val);
+        else if (!strcmp(variable, "awb"))
+            res = s->set_whitebal(s, val);
+        else if (!strcmp(variable, "agc"))
+            res = s->set_gain_ctrl(s, val);
+        else if (!strcmp(variable, "aec"))
+            res = s->set_exposure_ctrl(s, val);
+        else if (!strcmp(variable, "hmirror"))
+            res = s->set_hmirror(s, val);
+        else if (!strcmp(variable, "vflip"))
+            res = s->set_vflip(s, val);
+        else if (!strcmp(variable, "awb_gain"))
+            res = s->set_awb_gain(s, val);
+        else if (!strcmp(variable, "agc_gain"))
+            res = s->set_agc_gain(s, val);
+        else if (!strcmp(variable, "aec_value"))
+            res = s->set_aec_value(s, val);
+        else if (!strcmp(variable, "aec2"))
+            res = s->set_aec2(s, val);
+        else if (!strcmp(variable, "dcw"))
+            res = s->set_dcw(s, val);
+        else if (!strcmp(variable, "bpc"))
+            res = s->set_bpc(s, val);
+        else if (!strcmp(variable, "wpc"))
+            res = s->set_wpc(s, val);
+        else if (!strcmp(variable, "raw_gma"))
+            res = s->set_raw_gma(s, val);
+        else if (!strcmp(variable, "lenc"))
+            res = s->set_lenc(s, val);
+        else if (!strcmp(variable, "special_effect"))
+            res = s->set_special_effect(s, val);
+        else if (!strcmp(variable, "wb_mode"))
+            res = s->set_wb_mode(s, val);
+        else if (!strcmp(variable, "ae_level"))
+            res = s->set_ae_level(s, val);
+        else {
+            log_i("Unknown command: %s", variable);
+            res = -1;
+        }
+    } else {
+        if (!strcmp(variable, "framesize")) {
+            log_e("Denied change framesize");
+        }
+        else if (!strcmp(variable, "contrast"))
+            res = s->set_contrast(s, val);
+        else if (!strcmp(variable, "saturation"))
+            res = s->set_saturation(s, val);
+        else if (!strcmp(variable, "colorbar"))
+            res = s->set_colorbar(s, val);
+        else if (!strcmp(variable, "hmirror"))
+            res = s->set_hmirror(s, val);
+        else if (!strcmp(variable, "vflip"))
+            res = s->set_vflip(s, val);
+        else if (!strcmp(variable, "agc_gain"))
+            res = s->set_agc_gain(s, val);
+        else if (!strcmp(variable, "special_effect"))
+            res = s->set_special_effect(s, val);
+        else if (!strcmp(variable, "wb_mode"))
+            res = s->set_wb_mode(s, val);
+        else {
+            log_i("Unknown command: %s", variable);
+            res = -1;
+        }
     }
-    /*
-    else if (!strcmp(variable, "quality"))
-        res = s->set_quality(s, val);
-    */
-    else if (!strcmp(variable, "contrast"))
-        res = s->set_contrast(s, val);
-    /*
-    else if (!strcmp(variable, "brightness"))
-        res = s->set_brightness(s, val);
-    */
-    else if (!strcmp(variable, "saturation"))
-        res = s->set_saturation(s, val);
-    /*
-    else if (!strcmp(variable, "gainceiling"))
-        res = s->set_gainceiling(s, (gainceiling_t)val);
-    */
-    else if (!strcmp(variable, "colorbar"))
-        res = s->set_colorbar(s, val);
-    /*
-    else if (!strcmp(variable, "awb"))
-        res = s->set_whitebal(s, val);
-    else if (!strcmp(variable, "agc"))
-        res = s->set_gain_ctrl(s, val);
-    else if (!strcmp(variable, "aec"))
-        res = s->set_exposure_ctrl(s, val);
-    */
-    else if (!strcmp(variable, "hmirror"))
-        res = s->set_hmirror(s, val);
-    else if (!strcmp(variable, "vflip"))
-        res = s->set_vflip(s, val);
-    /*
-    else if (!strcmp(variable, "awb_gain"))
-        res = s->set_awb_gain(s, val);
-    */
-    else if (!strcmp(variable, "agc_gain"))
-        res = s->set_agc_gain(s, val);
-    /*
-    else if (!strcmp(variable, "aec_value"))
-        res = s->set_aec_value(s, val);
-    else if (!strcmp(variable, "aec2"))
-        res = s->set_aec2(s, val);
-    else if (!strcmp(variable, "dcw"))
-        res = s->set_dcw(s, val);
-    else if (!strcmp(variable, "bpc"))
-        res = s->set_bpc(s, val);
-    else if (!strcmp(variable, "wpc"))
-        res = s->set_wpc(s, val);
-    else if (!strcmp(variable, "raw_gma"))
-        res = s->set_raw_gma(s, val);
-    else if (!strcmp(variable, "lenc"))
-        res = s->set_lenc(s, val);
-    */
-    else if (!strcmp(variable, "special_effect"))
-        res = s->set_special_effect(s, val);
-    else if (!strcmp(variable, "wb_mode"))
-        res = s->set_wb_mode(s, val);
-    /*
-    else if (!strcmp(variable, "ae_level"))
-        res = s->set_ae_level(s, val);
-    */
+
 #if CONFIG_ESP_FACE_DETECT_ENABLED
-    else if (!strcmp(variable, "face_detect")) {
+    if (!strcmp(variable, "face_detect")) {
+        res = 0;
         detection_enabled = val;
 # if CONFIG_ESP_FACE_RECOGNITION_ENABLED
         if (!detection_enabled) {
@@ -855,10 +915,12 @@ static esp_err_t cmd_handler(httpd_req_t *req)
     }
 # if CONFIG_ESP_FACE_RECOGNITION_ENABLED
     else if (!strcmp(variable, "face_enroll")){
+        res = 0;
         is_enrolling = !is_enrolling;
         log_i("Enrolling: %s", is_enrolling?"true":"false");
     }
     else if (!strcmp(variable, "face_recognize")) {
+        res = 0;
         recognition_enabled = val;
         if (recognition_enabled) {
             detection_enabled = val;
@@ -866,10 +928,6 @@ static esp_err_t cmd_handler(httpd_req_t *req)
     }
 # endif
 #endif
-    else {
-        log_i("Unknown command: %s", variable);
-        res = -1;
-    }
 
     if (res < 0) {
         log_e("Failed [%s] %d", variable, res);
@@ -882,6 +940,16 @@ static esp_err_t cmd_handler(httpd_req_t *req)
 
 static int print_reg(char * p, sensor_t * s, uint16_t reg, uint32_t mask){
     return sprintf(p, "\"0x%x\":%u,", reg, s->get_reg(s, reg, mask));
+}
+
+static esp_err_t deepsleep_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    esp_err_t res = httpd_resp_send(req, "OK", 2);
+    delay(100);
+    camera_enter_low_power();
+    return res;
 }
 
 static esp_err_t status_handler(httpd_req_t *req)
@@ -916,6 +984,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     p += sprintf(p, "\"raw_gma\":%u,", s->status.raw_gma);
     p += sprintf(p, "\"lenc\":%u,", s->status.lenc);
     p += sprintf(p, "\"hmirror\":%u,", s->status.hmirror);
+    p += sprintf(p, "\"vflip\":%u,", s->status.vflip);
     p += sprintf(p, "\"dcw\":%u,", s->status.dcw);
     p += sprintf(p, "\"colorbar\":%u", s->status.colorbar);
     p += sprintf(p, ",\"led_intensity\":%d", -1);
@@ -1004,12 +1073,19 @@ static esp_err_t index_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     sensor_t *s = esp_camera_sensor_get();
-    if (s && s->id.PID == GC0308_PID) {
+    if (s != NULL) {
+        if (s->id.PID == OV3660_PID) {
+            return httpd_resp_send(req, (const char *)index_ov3660_html_gz, index_ov3660_html_gz_len);
+        }
+        if (s->id.PID == GC0308_PID) {
 #if defined(CWS_ENABLE_FACE)
-        return httpd_resp_send(req, (const char *)index_gc0308_face_html_gz, index_gc0308_face_html_gz_len);
+            return httpd_resp_send(req, (const char *)index_gc0308_face_html_gz, index_gc0308_face_html_gz_len);
 #else
-        return httpd_resp_send(req, (const char *)index_gc0308_html_gz, index_gc0308_html_gz_len);
+            return httpd_resp_send(req, (const char *)index_gc0308_html_gz, index_gc0308_html_gz_len);
 #endif
+        }
+        log_e("Unsupported camera sensor (PID 0x%04x)", s->id.PID);
+        return httpd_resp_send_500(req);
     } else {
         log_e("Camera sensor not found");
         return httpd_resp_send_500(req);
@@ -1062,6 +1138,11 @@ static esp_err_t qr_handler(httpd_req_t *req)
 
     while (true)
     {
+        if (g_camera_paused) {
+            delay(50);
+            continue;
+        }
+
         fb = esp_camera_fb_get();
         if (!fb)
         {
@@ -1125,7 +1206,7 @@ static esp_err_t qr_handler(httpd_req_t *req)
         }
         if (res == ESP_OK)
         {
-            res = httpd_resp_send_chunk(req, (const char *)_jpg_buf, _jpg_buf_len);
+            res = httpd_send_chunk_all(req, (const char *)_jpg_buf, _jpg_buf_len);
         }
         if (fb)
         {
@@ -1162,6 +1243,8 @@ void startCameraServer()
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = 16;
     config.stack_size = 1024 * 32; // For QR recognize
+    config.send_wait_timeout = 30;
+    config.recv_wait_timeout = 10;
     
     httpd_uri_t index_uri = {
         .uri = "/",
@@ -1280,6 +1363,13 @@ void startCameraServer()
 #endif
     };
 
+    httpd_uri_t deepsleep_uri = {
+        .uri = "/deepsleep",
+        .method = HTTP_GET,
+        .handler = deepsleep_handler,
+        .user_ctx = NULL
+    };
+
     
     ra_filter_init(&ra_filter, 20);
 
@@ -1301,6 +1391,7 @@ void startCameraServer()
 
         httpd_register_uri_handler(camera_httpd, &reg_uri);
         httpd_register_uri_handler(camera_httpd, &greg_uri);
+        httpd_register_uri_handler(camera_httpd, &deepsleep_uri);
     }
 
     config.server_port += 1;

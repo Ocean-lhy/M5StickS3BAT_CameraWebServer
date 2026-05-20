@@ -34,7 +34,8 @@ if __name__ == "__main__":
     
     html_files = [
         ('index_gc0308.html', 'index_gc0308_html.cpp'),
-        ('index_gc0308_face.html', 'index_gc0308_face_html.cpp')
+        ('index_gc0308_face.html', 'index_gc0308_face_html.cpp'),
+        ('index_ov3660.html', 'index_ov3660_html.cpp'),
     ]
     
     for html_file, cpp_file in html_files:
